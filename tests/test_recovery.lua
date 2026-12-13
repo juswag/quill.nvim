@@ -39,6 +39,32 @@ H.test("retry sticks to a per-edit provider override", function()
   H.eq(2, attempts)
 end)
 
+for _, when in ipairs({ "before", "after" }) do
+  H.test("reloading setup " .. when .. " a failure cannot redirect a retry", function()
+    local calls, previous = {}, require("quill.providers").openai
+    require("quill.providers").openai = function(req, opts, cb)
+      calls[#calls + 1] = { opts = opts, cb = cb }
+      return { cancel = function() end }
+    end
+    local ok, err = pcall(function()
+      local endpoint = "http://localhost:11434/v1"
+      q.setup({ provider = "openai", providers = { openai = { base_url = endpoint, api_key = false } } })
+      H.buffer({ "private" })
+      q.start(1, 1, { instruction = "rewrite" })
+      H.eq(endpoint, calls[1].opts.base_url)
+      if when == "before" then q.setup({ provider = "mock" }) end
+      calls[1].cb.on_error("timeout")
+      if when == "after" then q.setup({ provider = "mock" }) end
+      q.retry()
+      H.eq(1, #calls, "retry must not send the local selection to the default endpoint")
+      H.ok(messages[#messages]:find("configuration changed"))
+      H.eq({ "private" }, H.lines())
+    end)
+    require("quill.providers").openai = previous
+    assert(ok, err)
+  end)
+end
+
 H.test("a late failure cannot make retry send a different selection", function()
   local calls = 0
   require("quill.providers").delayed = function(_, _, cb)

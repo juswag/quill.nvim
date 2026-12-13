@@ -157,7 +157,7 @@ for _, case in ipairs(cases) do
     local pid = last_record().pid
     H.ok(vim.wait(2000, function() return not vim.uv.kill(pid, 0) end, 50), "CLI killed")
   end)
-  for _, kind in ipairs({ "BLANK", "TRUNCATED" }) do
+  for _, kind in ipairs({ "BLANK", "TRUNCATED", "AFTER_END" }) do
     H.test(p .. " rejects " .. kind .. " output", function()
       H.eq(1, #run_failing({ provider = p }, kind))
     end)

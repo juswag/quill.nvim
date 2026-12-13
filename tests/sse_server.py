@@ -80,10 +80,24 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: {bad json}\n\n")
         if instruction.endswith("API_ERROR"):
             self.wfile.write(b'data: {"error":{"message":"Busy"}}\n\n')
+        if instruction.endswith("BAD_DELTA"):
+            event = (
+                {"choices": [{"delta": " extra"}]} if openai
+                else {"type": "content_block_delta", "delta": {"type": "text_delta", "text": None}}
+            )
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+        if instruction.endswith("WRONG_END"):
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        if instruction.endswith("WITH_USAGE"):
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n\n')
+            self.wfile.write(b'data: {"choices":[],"usage":{"total_tokens":12}}\n\n')
         if openai:
             self.wfile.write(b"data: [DONE]\n\n")
         else:
             self.wfile.write(b'data: {"type":"message_stop"}\n\n')
+        if instruction.endswith("AFTER_END"):
+            self.wfile.write(lines.encode())
 
 
 server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)

@@ -18,6 +18,9 @@ def replay(fixture, delay=0.005):
 
 if "HANG" in prompt:
     time.sleep(60)
+elif "AFTER_END" in prompt:
+    replay(name + "_ok.jsonl", 0)
+    replay(name + "_ok.jsonl", 0)
 elif "CRASH" in prompt:
     sys.stderr.write("panic: something broke\n")
     sys.exit(3)

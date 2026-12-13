@@ -71,12 +71,32 @@ local function fail_request(fmt, instruction, timeout, key)
 end
 
 for _, fmt in ipairs({ "openai", "anthropic" }) do
-  for _, kind in ipairs({ "TRUNCATED", "LIMIT", "EMPTY", "INVALID", "API_ERROR" }) do
+  for _, kind in ipairs({ "TRUNCATED", "LIMIT", "EMPTY", "INVALID", "API_ERROR", "AFTER_END", "BAD_DELTA" }) do
     H.test(fmt .. " rejects " .. kind .. " streams", function()
       fail_request(fmt, kind)
     end)
   end
 end
+
+H.test("Anthropic requires its own message_stop marker", function()
+  fail_request("anthropic", "WRONG_END")
+end)
+
+H.test("OpenAI allows final text with a stop reason followed by usage and DONE", function()
+  local endpoint = ("http://127.0.0.1:%d/v1"):format(port)
+  local finished, received = false, {}
+  require("quill.providers").openai({
+    system = "rewrite",
+    messages = { { role = "user", content = "WITH_USAGE" } },
+  }, { base_url = endpoint, api_key = false }, {
+    on_chunk = function(text) received[#received + 1] = text end,
+    on_done = function() finished = true end,
+    on_error = function(err) finished = err end,
+  })
+  H.ok(vim.wait(2000, function() return finished ~= false end, 5))
+  H.eq(true, finished)
+  H.eq("```lua\nlocal x = 2\nreturn x\n```!", table.concat(received))
+end)
 
 H.test("HTTP errors omit reflected credentials", function()
   H.ok(fail_request("openai", "REJECT"):find("401", 1, true), "HTTP status included")
