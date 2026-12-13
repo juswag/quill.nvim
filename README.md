@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.mp4">Video (15s)</a> &nbsp;·&nbsp;
+  <a href="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.mp4">MP4 (15s)</a> &nbsp;·&nbsp;
   <a href="demo/README.md">Try offline</a> &nbsp;·&nbsp;
   <a href="doc/quill.txt">Reference</a>
 </p>
@@ -36,7 +36,8 @@ Select code and press `<leader>k`. Describe the change, then press <kbd>Enter</k
 
 - <kbd>a</kbd> keeps a change. <kbd>r</kbd> skips it.
 - <kbd>F</kbd> refines one change and preserves your other decisions.
-- <kbd>p</kbd> previews the result. <kbd>A</kbd> keeps all remaining changes.
+- <kbd>p</kbd> previews the result. <kbd>q</kbd> returns to review.
+- <kbd>A</kbd> keeps all remaining changes.
 
 Quill applies your choices together after the last decision. Press <kbd>u</kbd> to undo them all.
 
@@ -50,7 +51,7 @@ Use `<leader>k` on the current line, or start on a blank line to generate code. 
 | `:QuillGenerate` | Insert code at the cursor |
 | `:QuillFix` | Fix a diagnostic on the current line |
 | `:QuillSuggest` | Suggest one improvement to the surrounding code |
-| `:QuillRepeat` | Reuse your last instruction in this buffer |
+| `:QuillRepeat` | Reuse the original instruction from the last successful edit in this buffer |
 | `:QuillRetry` | Retry a failed request |
 | `:QuillProvider` | Show or switch providers |
 
