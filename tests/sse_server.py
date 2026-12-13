@@ -17,7 +17,10 @@ class Handler(BaseHTTPRequestHandler):
         if not auth.startswith("token gho_"):
             self.send_response(401)
             self.end_headers()
-            self.wfile.write(b'{"message":"Bad credentials"}')
+            self.wfile.write(json.dumps({"message": "Bad credentials", "auth": auth}).encode())
+            return
+        if auth.endswith("gho_hang"):
+            time.sleep(5)
             return
         ttl = 30 if auth.endswith("gho_short") else 1800
         body = {
@@ -35,12 +38,23 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with open(LOG, "a") as f:
             f.write(json.dumps({"path": self.path, "headers": dict(self.headers), "body": body}) + "\n")
+        instruction = body["messages"][-1]["content"]
+        if instruction.endswith("REJECT"):
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": self.headers.get("Authorization")}).encode())
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        slow = body["messages"][-1]["content"].endswith("SLOW")
-        for piece in TEXT * (200 if slow else 1):
-            if self.path.endswith("/chat/completions"):
+        if instruction.endswith("HANG"):
+            time.sleep(5)
+            return
+        openai = self.path.endswith("/chat/completions")
+        slow = instruction.endswith("SLOW")
+        parts = [] if instruction.endswith("EMPTY") else TEXT * (200 if slow else 1)
+        for piece in parts:
+            if openai:
                 event = {"choices": [{"delta": {"content": piece}}]}
                 lines = f"data: {json.dumps(event)}\n\n"
             else:
@@ -52,8 +66,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(part)
                 self.wfile.flush()
                 time.sleep(0.01 if not slow else 0.05)
-        if self.path.endswith("/chat/completions"):
+        if instruction.endswith("TRUNCATED"):
+            return
+        if instruction.endswith("LIMIT"):
+            event = (
+                {"choices": [{"finish_reason": "length"}]} if openai
+                else {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}
+            )
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+        if instruction.endswith("REFUSAL"):
+            self.wfile.write(b'data: {"choices":[{"delta":{"refusal":"Declined"}}]}\n\n')
+        if instruction.endswith("INVALID"):
+            self.wfile.write(b"data: {bad json}\n\n")
+        if instruction.endswith("API_ERROR"):
+            self.wfile.write(b'data: {"error":{"message":"Busy"}}\n\n')
+        if openai:
             self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            self.wfile.write(b'data: {"type":"message_stop"}\n\n')
 
 
-ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+print(server.server_port, flush=True)
+server.serve_forever()

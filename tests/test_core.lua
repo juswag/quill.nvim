@@ -63,6 +63,7 @@ end)
 
 H.test("current hunk gets word highlights and strong colors, others are dimmed", function()
   use_mock()
+  vim.wo.signcolumn = "yes"
   local buf = H.buffer(ORIGINAL)
   ai.start(1, 7, { instruction = "validate and rename" })
   H.wait_phase("reviewing")
@@ -87,6 +88,7 @@ H.test("current hunk gets word highlights and strong colors, others are dimmed",
   end
   H.ok(virt and virt[1][1][2] == "QuillSignDim", "other hunk added line has dim gutter")
   H.ok(vim.iter(virt[1]):any(function(c) return c[2] == "QuillAddDim" end), "other hunk added line dimmed")
+  vim.wo.signcolumn = "auto"
 end)
 
 H.test("status float shows streaming progress, then a done state", function()
@@ -112,7 +114,9 @@ H.test("accepting a hunk flashes it briefly, then it settles into the accepted s
   local function added_hl()
     for _, m in ipairs(H.preview_marks(buf)) do
       if m[4].virt_lines and m[2] == 0 then
-        return m[4].virt_lines[1][3][2]
+        for _, chunk in ipairs(m[4].virt_lines[1]) do
+          if chunk[1]:find("assert", 1, true) then return chunk[2] end
+        end
       end
     end
   end

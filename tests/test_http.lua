@@ -2,13 +2,12 @@ local H = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
 H.bootstrap()
 local ai = require("quill")
 
-local port = 18765
 local log = vim.fn.tempname()
-local server = vim.system({ "python3", vim.fn.fnamemodify("tests/sse_server.py", ":p"), tostring(port), log })
-vim.wait(3000, function()
-  return vim.system({ "curl", "-s", "-o", "/dev/null", "-X", "POST", "-d", "{\"messages\":[{\"content\":\"\"}]}",
-    ("http://127.0.0.1:%d/ping"):format(port) }):wait().code == 0
-end, 100)
+local port
+local server = vim.system({ "python3", "tests/sse_server.py", "0", log }, {
+  stdout = function(_, data) port = tonumber(data) end,
+})
+assert(vim.wait(3000, function() return port ~= nil end, 10), "test server did not start")
 vim.env.FAKE_KEY = "sk-test"
 
 local function requests()
@@ -26,7 +25,8 @@ for _, fmt in ipairs({ "openai", "anthropic" }) do
       providers = { fake = { format = fmt, base_url = ("http://127.0.0.1:%d/v1"):format(port), model = "m", api_key_env = "FAKE_KEY" } },
     })
     local buf = H.buffer({ "local x = 1", "return x" })
-    ai.start(1, 2, { instruction = "bump" })
+    local instruction = 'bump "x"\\path\nadd café'
+    ai.start(1, 2, { instruction = instruction })
     H.wait_phase("reviewing", 5000)
     local s = ai.get_session()
     H.eq({ "local x = 2", "return x" }, s.proposed, "fences stripped and chunks reassembled")
@@ -43,10 +43,66 @@ for _, fmt in ipairs({ "openai", "anthropic" }) do
       H.ok(req.body.system:find("rewrite", 1, true), "system prompt")
     end
     H.eq(true, req.body.stream, "stream flag")
+    H.ok(req.body.messages[#req.body.messages].content:find(instruction, 1, true), "exact prompt on stdin")
     H.keys("A")
     H.eq({ "local x = 2", "return x" }, H.lines(buf), "applied")
   end)
 end
+
+local function fail_request(fmt, instruction, timeout, key)
+  local result = {}
+  local req = { system = "rewrite", messages = { { role = "user", content = instruction } } }
+  local job = require("quill.providers")[fmt](req, {
+    base_url = ("http://127.0.0.1:%d/v1"):format(port),
+    api_key = key or "sk-test",
+    timeout_ms = timeout,
+  }, {
+    on_chunk = function() end,
+    on_error = function(err) result[#result + 1] = err end,
+    on_done = function() result[#result + 1] = "unexpected success" end,
+  })
+  local finished = vim.wait(2000, function() return #result > 0 end, 5)
+  job.cancel()
+  H.ok(finished, "provider failed to finish")
+  H.eq(1, #result)
+  H.ok(result[1] ~= "unexpected success", instruction .. " became a proposal")
+  H.ok(not result[1]:find("sk-test", 1, true), "credential in error message")
+  return result[1]
+end
+
+for _, fmt in ipairs({ "openai", "anthropic" }) do
+  for _, kind in ipairs({ "TRUNCATED", "LIMIT", "EMPTY", "INVALID", "API_ERROR" }) do
+    H.test(fmt .. " rejects " .. kind .. " streams", function()
+      fail_request(fmt, kind)
+    end)
+  end
+end
+
+H.test("HTTP errors omit reflected credentials", function()
+  H.ok(fail_request("openai", "REJECT"):find("401", 1, true), "HTTP status included")
+end)
+
+H.test("refusal after text discards partial output", function()
+  H.ok(fail_request("openai", "REFUSAL"):find("declined", 1, true))
+end)
+
+H.test("a multiline key cannot create another curl option", function()
+  local before = #requests()
+  H.ok(fail_request("openai", "HEADER", nil, "sk-test\nextra"):find("invalid HTTP header", 1, true))
+  H.eq(before, #requests(), "request blocked before launch")
+end)
+
+H.test("HTTP requests time out when no data arrives", function()
+  H.ok(fail_request("openai", "HANG", 250):find("timed out", 1, true))
+end)
+
+H.test("missing curl produces an actionable error", function()
+  local path = vim.env.PATH
+  vim.env.PATH = vim.fn.tempname()
+  local ok, msg = pcall(fail_request, "openai", "MISSING_CURL")
+  vim.env.PATH = path
+  H.ok(ok and msg:find("curl", 1, true), msg)
+end)
 
 H.test("cancel kills the curl process", function()
   ai.setup({
@@ -55,15 +111,42 @@ H.test("cancel kills the curl process", function()
   })
   H.buffer({ "local x = 1" })
   ai.start(1, 1, { instruction = "SLOW" })
-  local function curl_running()
-    return vim.system({ "pgrep", "-f", "curl.*127.0.0.1:" .. port }):wait().code == 0
-  end
   H.ok(vim.wait(3000, function() return #ai.get_session().proposed > 0 end, 20), "streaming started")
-  H.ok(curl_running(), "curl running mid-stream")
+  local pid = vim.system({ "pgrep", "-f", "curl.*127.0.0.1:" .. port }):wait().stdout:match("%d+")
+  H.ok(pid, "curl running mid-stream")
+  local args = vim.system({ "ps", "-ww", "-p", pid, "-o", "command=" }):wait().stdout
   H.keys("q")
-  H.ok(vim.wait(2000, function() return not curl_running() end, 50), "curl killed")
+  H.ok(vim.wait(2000, function() return not vim.uv.kill(tonumber(pid), 0) end, 50), "curl killed")
   H.eq(nil, ai.get_session(), "session closed")
+  H.ok(args:find("curl") and not args:find("sk-test", 1, true), "API key visible in curl arguments")
 end)
+
+for _, format in ipairs({ "openai", "anthropic" }) do
+  H.test(format .. " custom endpoints never inherit credentials for the official API", function()
+    local env = require("quill.providers.http").formats[format].defaults.api_key_env
+    vim.env[env] = "wrong-test-credential"
+    local endpoint = ("http://127.0.0.1:%d/v1/"):format(port)
+    ai.setup({ provider = format, providers = { [format] = { base_url = endpoint } } })
+    H.buffer({ "x" })
+    local count = #requests()
+    local s = ai.start(1, 1, { instruction = "edit" })
+    H.eq("closed", s.phase)
+    H.eq(count, #requests())
+  end)
+
+  H.test(format .. " local endpoints allow explicitly keyless requests", function()
+    local endpoint = ("http://127.0.0.1:%d/v1/"):format(port)
+    ai.setup({ provider = format, providers = { [format] = { base_url = endpoint, api_key = false } } })
+    H.buffer({ "x" })
+    ai.start(1, 1, { instruction = "edit" })
+    H.wait_phase("reviewing")
+    local request = requests()[#requests()]
+    H.eq(nil, request.headers.Authorization)
+    H.eq(nil, request.headers["x-api-key"])
+    H.eq(format == "openai" and "/v1/chat/completions" or "/v1/messages", request.path)
+    H.eq({ "local x = 2", "return x" }, ai.get_session().proposed)
+  end)
+end
 
 H.test("missing API key reports an error and closes the session", function()
   ai.setup({ provider = "openai", providers = { openai = { api_key_env = "DEFINITELY_UNSET_KEY" } } })
