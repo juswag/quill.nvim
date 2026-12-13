@@ -47,17 +47,13 @@ local function run_failing(cfg, instruction)
   end
   local buf = H.buffer({ "local x = 1", "return x" })
   ai.start(1, 2, { instruction = instruction })
-  local closed = vim.wait(5000, function()
-    return ai.get_session() == nil
+  vim.wait(5000, function()
+    return ai.get_session() == nil or ai.get_session().phase == "reviewing"
   end, 10)
   vim.notify = orig
-  H.ok(closed, "session closed after the error")
+  H.ok(ai.get_session() == nil, "session closed after the error")
   H.eq({ "local x = 1", "return x" }, H.lines(buf), "buffer unchanged")
   return msgs
-end
-
-local function running(pattern)
-  return vim.system({ "pgrep", "-f", pattern }):wait().code == 0
 end
 
 local cases = {
@@ -126,9 +122,13 @@ for _, case in ipairs(cases) do
     setup({ provider = p })
     H.buffer({ "local x = 1" })
     ai.start(1, 1, { instruction = "SLOW" })
-    H.ok(vim.wait(3000, function() return running("fake_cli.py") end, 20), "CLI started")
+    H.ok(vim.wait(3000, function()
+      local rec = last_record()
+      return rec and rec.stdin:find("SLOW") and vim.uv.kill(rec.pid, 0)
+    end, 20), "CLI started")
+    local pid = last_record().pid
     H.keys("q")
-    H.ok(vim.wait(2000, function() return not running("fake_cli.py") end, 50), "CLI killed")
+    H.ok(vim.wait(2000, function() return not vim.uv.kill(pid, 0) end, 50), "CLI killed")
     H.eq(nil, ai.get_session(), "session closed")
   end)
 
@@ -154,9 +154,20 @@ for _, case in ipairs(cases) do
   H.test(p .. " times out and kills a stuck CLI", function()
     local msgs = run_failing({ provider = p, providers = { [p] = { timeout_ms = 300 } } }, "HANG")
     H.ok(msgs[1]:find("timed out", 1, true), msgs[1])
-    H.ok(vim.wait(2000, function() return not running("fake_cli.py") end, 50), "CLI killed")
+    local pid = last_record().pid
+    H.ok(vim.wait(2000, function() return not vim.uv.kill(pid, 0) end, 50), "CLI killed")
   end)
+  for _, kind in ipairs({ "BLANK", "TRUNCATED", "AFTER_END" }) do
+    H.test(p .. " rejects " .. kind .. " output", function()
+      H.eq(1, #run_failing({ provider = p }, kind))
+    end)
+  end
 end
+
+H.test("Claude refuses a partial result on output limit", function()
+  local msgs = run_failing({ provider = "claude_code" }, "LIMIT")
+  H.ok(msgs[1]:find("max_tokens", 1, true), msgs[1])
+end)
 
 H.test("args override replaces the default flags", function()
   setup({ provider = "codex", providers = { codex = { args = { "exec", "--json", "-c", "model_reasoning_effort=low" } } } })
@@ -167,12 +178,12 @@ H.test("args override replaces the default flags", function()
 end)
 
 -- Copilot: token exchange + chat completions against tests/sse_server.py.
-local port = 18766
 local server_log = vim.fn.tempname()
-local server = vim.system({ "python3", vim.fn.fnamemodify("tests/sse_server.py", ":p"), tostring(port), server_log })
-vim.wait(3000, function()
-  return vim.system({ "curl", "-s", "-o", "/dev/null", ("http://127.0.0.1:%d/ping"):format(port) }):wait().code == 0
-end, 100)
+local port
+local server = vim.system({ "python3", "tests/sse_server.py", "0", server_log }, {
+  stdout = function(_, data) port = tonumber(data) end,
+})
+assert(vim.wait(3000, function() return port ~= nil end, 10), "test server did not start")
 
 local function requests(path_suffix)
   local out = {}
@@ -246,8 +257,18 @@ H.test("copilot without a sign-in says where it looked", function()
 end)
 
 H.test("copilot reports a rejected token exchange", function()
-  local msgs = run_failing(copilot(copilot_dir("apps.json", "bad")), "bump")
+  local msgs = run_failing(copilot(copilot_dir("apps.json", "bad-credential")), "bump")
   H.ok(msgs[1]:find("token exchange failed", 1, true) and msgs[1]:find("Bad credentials", 1, true), msgs[1])
+  H.ok(not msgs[1]:find("bad-credential", 1, true), "credential in error message")
+end)
+
+H.test("copilot times out during token exchange and chat", function()
+  for _, oauth in ipairs({ "gho_hang", "gho_success" }) do
+    local cfg = copilot(copilot_dir("apps.json", oauth))
+    cfg.providers.copilot.timeout_ms = 250
+    local msgs = run_failing(cfg, "HANG")
+    H.ok(msgs[1]:find("timed out", 1, true), msgs[1])
+  end
 end)
 
 server:kill("sigterm")

@@ -1,110 +1,80 @@
--- Config for the recorded demo only: tokyonight, a small statusline, the mock provider.
+-- Run from the checkout with: nvim -u demo/init.lua -i NONE demo/rates.lua
+-- The default is offline. Set QUILL_PROVIDER=codex for real requests.
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(root)
-vim.opt.rtp:prepend(root .. "/demo/.deps/tokyonight.nvim")
 vim.g.mapleader = " "
-vim.o.termguicolors = true
-vim.o.number = true
-vim.o.signcolumn = "yes:1"
-vim.o.cursorline = true
-vim.o.cursorlineopt = "number"
-vim.o.laststatus = 3
-vim.o.showmode = false
-vim.o.ruler = false
-vim.o.shortmess = vim.o.shortmess .. "IFc"
-vim.o.swapfile = false
-vim.o.fillchars = "eob: "
-vim.o.numberwidth = 4
-
-require("tokyonight").setup({ style = "night" })
-vim.cmd.colorscheme("tokyonight")
+vim.opt.termguicolors = true
+vim.opt.background = "dark"
+vim.opt.number = true
+vim.opt.signcolumn = "yes:1"
+vim.opt.cursorline = true
+vim.opt.cursorlineopt = "number"
+vim.opt.laststatus = 3
+vim.opt.showmode = false
+vim.opt.ruler = false
+vim.opt.swapfile = false
+vim.opt.fillchars = { eob = " " }
+vim.opt.shortmess:append("IFc")
+vim.opt.shiftwidth = 2
+vim.opt.expandtab = true
+local edge = vim.fn.stdpath("data") .. "/lazy/edge"
+if vim.fn.isdirectory(edge) == 1 then vim.opt.rtp:append(edge) end
+if not pcall(vim.cmd.colorscheme, "edge") then vim.cmd.colorscheme("habamax") end
 vim.api.nvim_create_autocmd("FileType", { pattern = "lua", callback = function() pcall(vim.treesitter.start) end })
 
-local c = require("tokyonight.colors").setup({ style = "night" })
-vim.api.nvim_set_hl(0, "DemoMode", { fg = c.bg_dark, bg = c.blue, bold = true })
-vim.api.nvim_set_hl(0, "DemoModeVisual", { fg = c.bg_dark, bg = c.magenta, bold = true })
-vim.api.nvim_set_hl(0, "DemoModeInsert", { fg = c.bg_dark, bg = c.green, bold = true })
-vim.api.nvim_set_hl(0, "DemoFile", { fg = c.fg, bg = c.bg_highlight })
-vim.api.nvim_set_hl(0, "DemoBar", { fg = c.comment, bg = c.bg_dark })
-vim.api.nvim_set_hl(0, "DemoSession", { fg = c.blue, bg = c.bg_dark, bold = true })
-
-function _G.demo_statusline()
-  local mode = vim.api.nvim_get_mode().mode
-  local name, hl = "NORMAL", "DemoMode"
-  if mode:match("^[vV\22]") then
-    name, hl = "VISUAL", "DemoModeVisual"
-  elseif mode:match("^i") then
-    name, hl = "INSERT", "DemoModeInsert"
-  end
-  local session = ""
-  local s = require("quill").get_session(vim.fn.bufnr("sample.lua"))
-  if s then
-    session = ("%%#DemoSession# ✎ quill · %s "):format(s.phase)
-  end
-  return ("%%#%s# %s %%#DemoFile# sample.lua %%#DemoBar#%%=%s%%#DemoBar# lua  %%l:%%c "):format(hl, name, session)
-end
-vim.o.statusline = "%!v:lua.demo_statusline()"
-
 local rewrite = [[
-function M.parse_port(value)
-  local n = tonumber(value)
-  if not n or n < 1 or n > 65535 then
-    return nil, "invalid port: " .. tostring(value)
+--- Parse a TCP port.
+function M.port(raw)
+  local n = tonumber(raw)
+  if not n or n % 1 ~= 0 then
+    return nil
+  end
+  if n < 1 or n > 65535 then
+    return nil, "out of range"
   end
   return n
 end
-
----@param user { first: string, last: string, email: string }
-function M.format_user(user)
-  local name = table.concat({ user.first, user.last }, " ")
-  return ("%s <%s>"):format(name, user.email)
-end
 ]]
 
+local function sample(req)
+  local selection = table.concat(req.selection, "\n")
+  if req.mode == "refine" then
+    return (selection:gsub("if count == 0", "if count <= 0"):gsub("out of range", "use 1 to 65535"))
+  end
+  if selection:find(" / ", 1, true) then
+    return (selection:gsub("  return (%w+) / (%w+)", "  if %2 == 0 then\n    return nil\n  end\n  return %1 / %2"))
+  end
+  if selection:find("function M.port", 1, true) then
+    return (selection:gsub("function M.port.-\nend", function() return vim.trim(rewrite) end, 1))
+  end
+  return "-- demo edit\n" .. selection
+end
+
+local provider = vim.env.QUILL_PROVIDER or "mock"
 require("quill").setup({
-  provider = "mock",
-  providers = { mock = { response = rewrite, chunk_size = 3, interval_ms = 30 } },
+  provider = provider,
+  providers = { mock = { response = sample, chunk_size = 6, interval_ms = 34 } },
 })
 
--- Key overlay so viewers can see what was pressed; typed text is grouped into one chip.
-vim.api.nvim_set_hl(0, "DemoKey", { fg = c.fg, bg = c.bg_highlight, bold = true })
-local kbuf = vim.api.nvim_create_buf(false, true)
-local kns = vim.api.nvim_create_namespace("demo_keys")
-local kwin, recent, typing = nil, {}, false
-vim.on_key(function(_, typed)
-  if not typed or typed == "" then
-    return
+vim.api.nvim_set_hl(0, "DemoMode", { fg = "#23252b", bg = "#acd1ef", bold = true })
+vim.api.nvim_set_hl(0, "DemoInsert", { fg = "#23252b", bg = "#acd49a", bold = true })
+vim.api.nvim_set_hl(0, "DemoVisual", { fg = "#23252b", bg = "#d69bed", bold = true })
+vim.api.nvim_set_hl(0, "DemoBar", { fg = "#abb4c5", bg = "#202229" })
+
+function _G.quill_demo_bar()
+  local mode = vim.api.nvim_get_mode().mode
+  local title, hl = "NORMAL", "DemoMode"
+  if mode:match("^[vV\22]") then
+    title, hl = "VISUAL", "DemoVisual"
+  elseif mode:match("^i") then
+    title, hl = "INSERT", "DemoInsert"
   end
-  local key = vim.fn.keytrans(typed)
-  vim.schedule(function()
-    local printable = #key == 1 or key == "<Space>"
-    local ch = key == "<Space>" and " " or key
-    if printable and typing and vim.api.nvim_get_mode().mode == "i" then
-      recent[#recent] = recent[#recent] .. ch
-    else
-      recent[#recent + 1] = key == "<Space>" and "␣" or key
-    end
-    typing = printable and vim.api.nvim_get_mode().mode == "i"
-    while #recent > 4 or #table.concat(recent, "   ") > 46 do
-      table.remove(recent, 1)
-    end
-    local text, marks = " ", {}
-    for _, k in ipairs(recent) do
-      local label = " " .. k .. " "
-      marks[#marks + 1] = { #text, #text + #label }
-      text = text .. label .. " "
-    end
-    vim.api.nvim_buf_set_lines(kbuf, 0, -1, false, { text })
-    for _, m in ipairs(marks) do
-      vim.api.nvim_buf_set_extmark(kbuf, kns, 0, m[1], { end_col = m[2], hl_group = "DemoKey" })
-    end
-    local cfg = { relative = "editor", anchor = "NE", row = 0, col = vim.o.columns, width = vim.fn.strdisplaywidth(text),
-      height = 1, style = "minimal", border = "rounded", focusable = false, zindex = 80, title = " keys ", title_pos = "right" }
-    if kwin and vim.api.nvim_win_is_valid(kwin) then
-      vim.api.nvim_win_set_config(kwin, cfg)
-    else
-      kwin = vim.api.nvim_open_win(kbuf, false, cfg)
-      vim.wo[kwin].winhighlight = "NormalFloat:NormalFloat,FloatBorder:FloatBorder"
-    end
-  end)
-end)
+  local q = require("quill")
+  local s = q.get_session()
+  local buf = s and s.bufnr or vim.api.nvim_get_current_buf()
+  local file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t"):gsub("%%", "%%%%")
+  local label = file .. (vim.bo[buf].modified and " [+]" or "")
+  local name = s and s.provider or q.config.provider
+  return "%#" .. hl .. "# " .. title .. " %#DemoBar#  " .. label .. "%=" .. name .. "  %l:%c  "
+end
+vim.o.statusline = "%!v:lua.quill_demo_bar()"

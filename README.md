@@ -1,171 +1,72 @@
+<h1 align="center"><img src="assets/quill.png" alt="" width="36" align="absmiddle">quill.nvim</h1>
+
+<p align="center">Inline AI edits for Neovim.</p>
+
 <p align="center">
-  <img src="assets/banner.png" alt="quill.nvim" width="100%">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.png">
+    <img src="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.gif" width="800" alt="Quill adds two checks for division by zero. Keep the first, refine the second to reject negative counts, then undo both.">
+  </picture>
 </p>
 
-Select code, describe the change, and watch the rewrite stream in as a preview drawn over
-your code. Accept or reject each hunk. The buffer is not touched until you finish
-reviewing, and everything you accepted lands as one undo step.
-
-![quill.nvim demo](assets/demo.gif)
-
-Requires Neovim 0.10 or newer and `curl`. The `codex` and `claude_code` providers need their CLI instead.
+<p align="center">
+  <a href="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.mp4">MP4 (15s)</a> &nbsp;·&nbsp;
+  <a href="demo/README.md">Try offline</a> &nbsp;·&nbsp;
+  <a href="doc/quill.txt">Reference</a>
+</p>
 
 ## Install
 
-[lazy.nvim](https://github.com/folke/lazy.nvim):
+With Neovim 0.10+ and [lazy.nvim](https://github.com/folke/lazy.nvim), add this spec to use your [Codex CLI](https://github.com/openai/codex) sign-in.
 
 ```lua
-{ "juswag/quill.nvim", opts = {} }
-```
-
-`opts` is passed to `require("quill").setup()`, which also creates the `<leader>k` visual-mode
-mapping. With another plugin manager, call `require("quill").setup({})` yourself.
-
-## Configuration
-
-Defaults:
-
-```lua
-require("quill").setup({
-  provider = "openai",        -- a key of `providers`
-  providers = {
-    openai = { base_url = "https://api.openai.com/v1", model = "gpt-4o-mini", api_key_env = "OPENAI_API_KEY" },
-    anthropic = { base_url = "https://api.anthropic.com/v1", model = "claude-sonnet-4-5", api_key_env = "ANTHROPIC_API_KEY" },
-    codex = {},               -- ChatGPT plan through the Codex CLI (see below)
-    claude_code = {},         -- Claude plan through Claude Code
-    copilot = { model = "gpt-5-mini" }, -- GitHub Copilot sign-in
-    mock = {},                -- offline provider used by the tests and the demo
-  },
-  context_lines = 20,         -- lines above and below the selection sent as context
-  mapping = "<leader>k",      -- visual-mode mapping, false to disable
-  keys = {
-    accept = "a", reject = "r", accept_all = "A", reject_all = "R",
-    next = "]h", prev = "[h", followup = "f", cancel = { "q", "<Esc>" },
-  },
-})
-```
-
-Examples:
-
-```lua
--- Anthropic
-opts = { provider = "anthropic" }
-
--- A different OpenAI model
-opts = { providers = { openai = { model = "gpt-4.1" } } }
-
--- Ollama, or any OpenAI-compatible server (LM Studio, vLLM, OpenRouter)
-opts = {
-  provider = "ollama",
-  providers = {
-    ollama = { format = "openai", base_url = "http://localhost:11434/v1", model = "qwen2.5-coder", api_key = "ollama" },
+{
+  "juswag/quill.nvim",
+  opts = {
+    provider = "codex",
   },
 }
 ```
 
-API keys are read from the environment variable named by `api_key_env`. A provider entry
-with `format = "openai"` or `format = "anthropic"` reuses that wire format under its own name.
+Quill also supports Claude Code, GitHub Copilot, OpenAI, Anthropic, and local models.
 
-### Use a subscription instead of an API key
+## First edit
 
-Three providers reuse a sign-in you already have, so no API key is needed.
+Select code and press `<leader>k`. Describe the change, then press <kbd>Enter</kbd> to see the diff in place.
 
-| Provider | Uses | Setup |
-| --- | --- | --- |
-| `codex` | ChatGPT plan via the [Codex CLI](https://github.com/openai/codex) | `npm i -g @openai/codex && codex login` |
-| `claude_code` | Claude Pro/Max plan via [Claude Code](https://docs.claude.com/en/docs/claude-code) | `npm i -g @anthropic-ai/claude-code`, then run `claude` and `/login` |
-| `copilot` | GitHub Copilot plan | Sign in once with [copilot.vim](https://github.com/github/copilot.vim) (`:Copilot setup`) or [copilot.lua](https://github.com/zbirenbaum/copilot.lua) (`:Copilot auth`) |
+- <kbd>a</kbd> keeps a change. <kbd>r</kbd> skips it.
+- <kbd>F</kbd> refines one change and preserves your other decisions.
+- <kbd>p</kbd> previews the result. <kbd>q</kbd> returns to review.
+- <kbd>A</kbd> keeps all remaining changes.
 
-```lua
-opts = { provider = "codex" }
-opts = { provider = "claude_code", providers = { claude_code = { model = "sonnet" } } }
-opts = { provider = "copilot", providers = { copilot = { model = "gpt-4.1" } } }
-```
+Quill applies your choices together after the last decision. Press <kbd>u</kbd> to undo them all.
 
-`codex` and `claude_code` run the CLI once per request with the prompt on stdin and read
-its JSON event stream. quill runs them read-only: Codex gets `--sandbox read-only`, and
-Claude Code gets `--tools ""`. Each accepts:
+<details>
+<summary>More ways to edit</summary>
 
-- `cmd`: the executable, if it is not `codex` or `claude` on `$PATH`.
-- `args`: replaces the default flags (listed in `:h quill-providers`).
-- `model`: passed as `-m` or `--model`. Unset uses the CLI's own default.
-- `timeout_ms`: kills the CLI after this long (default 120000).
+Use `<leader>k` on the current line, or start on a blank line to generate code. Type `/` in the prompt to browse actions. During review, press <kbd>?</kbd> for all keys or <kbd>q</kbd> to cancel.
 
-Claude Code streams text as it is generated. Codex reports its answer in one piece when
-the turn ends, so the preview fills in all at once. Expect a few seconds of CLI startup
-on each request with either.
-
-`copilot` reads the OAuth token that copilot.vim or copilot.lua saved in
-`~/.config/github-copilot/apps.json` or `hosts.json`, exchanges it for a short-lived API
-token (cached until a minute before it expires), and streams Chat Completions from
-Copilot's API. That token exchange is GitHub's internal, undocumented API, not a public
-one, so it can change without notice. `model` is any chat model your Copilot plan offers.
-
-## Usage
-
-1. Select lines in visual mode and press `<leader>k`, or run `:'<,'>Quill`.
-   `:'<,'>Quill make this async` skips the prompt.
-2. Type the instruction and press `<CR>`. `<Esc>` closes the prompt.
-3. The proposal streams in. Removed lines get a soft red background, added lines appear as
-   green virtual lines, and the changed words are marked in a stronger shade. The buffer
-   text does not change.
-4. Review with these keys, active in the buffer while the session is open:
-
-| Key | Action |
+| Command | Action |
 | --- | --- |
-| `a` / `r` | Accept or reject the current hunk, then move to the next pending one |
-| `A` / `R` | Accept or reject every remaining hunk |
-| `]h` / `[h` | Next or previous pending hunk |
-| `f` | Follow-up prompt that refines the current proposal |
-| `q` / `<Esc>` | Cancel. Stops the request and clears the preview |
+| `:QuillGenerate` | Insert code at the cursor |
+| `:QuillFix` | Fix a diagnostic on the current line |
+| `:QuillSuggest` | Suggest one improvement to the surrounding code |
+| `:QuillRepeat` | Reuse the original instruction from the last successful edit in this buffer |
+| `:QuillRetry` | Retry a failed request |
+| `:QuillProvider` | Show or switch providers |
 
-When no pending hunks remain, the accepted hunks are written in one change, so a single `u`
-restores the original. Rejecting everything writes nothing. `:QuillCancel` ends a session
-from anywhere in the buffer.
+</details>
 
-## How it works
+<details>
+<summary>Providers and privacy</summary>
 
-![Architecture](docs/arch.png)
+Set `provider` to `codex`, `claude_code`, `copilot`, `openai` (default), or `anthropic`. Run `:checkhealth quill` to check your setup.
 
-| Module | Role |
-| --- | --- |
-| `quill/init.lua` | Session controller. A transition table (`prompting → streaming → reviewing → closed`, with follow-up looping back to `prompting`) owns every state change. An extmark tracks the edited range, so follow-ups stay anchored. |
-| `quill/context.lua` | Builds the request: filetype, surrounding lines, diagnostics in the range, the enclosing Treesitter node, the selection, and the instruction. Follow-ups add the previous proposal as an assistant turn. |
-| `quill/providers/` | `stream(request, opts, callbacks) -> { cancel }`. `http.lua` runs curl through `vim.system` and decodes server-sent events; each wire format is one table entry. `cli.lua` runs the Codex and Claude Code CLIs and parses their JSONL events; each CLI is one table entry. `copilot.lua` exchanges the Copilot token, then streams through `http.lua`. `mock.lua` streams a canned reply on a timer. |
-| `quill/hunks.lua` | Pure diff model. `compute` turns `vim.diff` output into hunks, `merge` builds the final text from the accepted ones, `inline` finds the changed words in a line pair. |
-| `quill/render.lua` | Draws the preview with extmarks only: line and word highlights, virtual lines, signs, key chips, and the status float. |
-| `quill/prompt.lua` | The floating instruction input. |
+See [provider setup](doc/quill.txt#L188) or `:help quill-providers` for authentication and local endpoints.
 
-Highlights are mixed from your colorscheme's `DiagnosticError` and `DiagnosticOk` colors over
-its `Normal` background and recomputed on `ColorScheme`. Every group is named `Quill*` and
-defined with `default = true`, so you can override it. See `:help quill-highlights`.
+Your provider receives the instruction, selection, file details, relevant diagnostics, and up to 20 lines on each side. Set `context_lines = 0` to omit surrounding lines.
+Partial selections still include adjacent text on the same lines.
 
-## Development
+</details>
 
-```sh
-./test.sh                 # headless suites in tests/test_*.lua
-NVIM=/path/to/nvim ./test.sh
-```
-
-The suites drive the plugin through real keystrokes with the mock provider, and run curl
-against a local server (`tests/sse_server.py`) for both wire formats and for Copilot's
-token exchange. Fake `codex` and `claude` executables in `tests/bin/` replay event streams
-from `tests/fixtures/`. They need `nvim`, `curl`, and `python3`. `demo/record.sh` re-records the demo (tmux, asciinema 3, agg, ffmpeg).
-
-## Limitations
-
-- Hunks are line diffs, and selections are widened to whole lines.
-- A follow-up re-diffs against the original selection and resets hunk decisions.
-- Editing text inside the range during a session is not handled.
-- Session keys shadow normal-mode keys while a session is open.
-
-## Roadmap
-
-- Generate at the cursor without a selection
-- Next-edit suggestions
-- Saved prompts
-- A documented Lua API
-
-## License
-
-[MIT](LICENSE)
+[MIT license](LICENSE)

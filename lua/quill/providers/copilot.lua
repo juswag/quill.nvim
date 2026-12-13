@@ -24,7 +24,13 @@ local function read_oauth_token(dir)
       local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), "\n"))
       if ok and type(data) == "table" then
         for host, entry in pairs(data) do
-          if host:find("github.com", 1, true) and type(entry) == "table" and entry.oauth_token then
+          if
+            type(host) == "string"
+            and (host == "github.com" or host:match("^github%.com:"))
+            and type(entry) == "table"
+            and type(entry.oauth_token) == "string"
+            and entry.oauth_token ~= ""
+          then
             return entry.oauth_token
           end
         end
@@ -45,29 +51,32 @@ end
 
 --- Calls back with (err, cache_entry). Returns the curl job so it can be killed.
 local function exchange(oauth, opts, done)
-  if cache and cache.oauth == oauth and cache.expires_at - 60 > os.time() then
+  if cache and cache.oauth == oauth and cache.url == opts.token_url and cache.expires_at - 60 > os.time() then
     done(nil, cache)
     return nil
   end
-  local cmd = { "curl", "-sS", "--fail-with-body", opts.token_url, "-H", "Authorization: token " .. oauth, "-H", "Accept: application/json" }
-  for _, h in ipairs(editor_headers()) do
-    vim.list_extend(cmd, { "-H", h })
-  end
-  return vim.system(cmd, { text = true }, function(res)
-    vim.schedule(function()
-      local ok, body = pcall(vim.json.decode, res.stdout or "")
-      if res.code ~= 0 or not ok or type(body) ~= "table" or not body.token then
-        local detail = vim.trim((res.stdout or "") .. (res.stderr or "")):sub(1, 300)
-        return done(("Copilot token exchange failed (%s). Is your Copilot subscription active?"):format(detail))
+  local headers = { "Authorization: token " .. oauth, "Accept: application/json" }
+  vim.list_extend(headers, editor_headers())
+  return http.curl({ url = opts.token_url, headers = headers, timeout_ms = opts.timeout_ms }, function(res)
+    local ok, body = pcall(vim.json.decode, res.stdout or "")
+    if res.code ~= 0 or not ok or type(body) ~= "table" or type(body.token) ~= "string" or body.token == "" then
+      local detail = vim.trim(res.stderr or "")
+      if detail:find("401", 1, true) then
+        detail = "Bad credentials. Sign in again."
+      elseif detail == "" then
+        detail = "invalid token response"
       end
-      cache = {
-        oauth = oauth,
-        token = body.token,
-        expires_at = tonumber(body.expires_at) or (os.time() + 600),
-        api = type(body.endpoints) == "table" and body.endpoints.api or nil,
-      }
-      done(nil, cache)
-    end)
+      return done(("Copilot token exchange failed (%s). Is your Copilot subscription active?"):format(detail))
+    end
+    local api = type(body.endpoints) == "table" and body.endpoints.api
+    cache = {
+      oauth = oauth,
+      url = opts.token_url,
+      token = body.token,
+      expires_at = tonumber(body.expires_at) or (os.time() + 600),
+      api = type(api) == "string" and api or nil,
+    }
+    done(nil, cache)
   end)
 end
 
@@ -76,31 +85,30 @@ return function(req, opts, cb)
   local dir = opts.config_dir or config_dir()
   local oauth = read_oauth_token(dir)
   if not oauth then
-    cb.on_error(("no Copilot sign-in found in %s/{apps,hosts}.json. Sign in once with copilot.vim (:Copilot setup) or copilot.lua (:Copilot auth)."):format(dir))
+    cb.on_error(
+      ("no Copilot sign-in found in %s/{apps,hosts}.json. Sign in once with copilot.vim (:Copilot setup) or copilot.lua (:Copilot auth)."):format(
+        dir
+      )
+    )
     return { cancel = function() end }
   end
 
   local cancelled, job, stream = false, nil, nil
   job = exchange(oauth, opts, function(err, entry)
-    if cancelled then
-      return
-    end
-    if err then
-      return cb.on_error(err)
-    end
+    if cancelled then return end
+    if err then return cb.on_error(err) end
     local base = entry.api or opts.base_url
-    local url, headers, body = openai.request(req, { base_url = base, model = opts.model, temperature = opts.temperature }, entry.token)
+    local url, headers, body =
+      openai.request(req, { base_url = base, model = opts.model, temperature = opts.temperature }, entry.token)
     vim.list_extend(headers, editor_headers())
-    stream = http.stream(url, headers, body, openai.extract, {
+    stream = http.stream(url, headers, body, openai, {
       on_chunk = cb.on_chunk,
       on_done = cb.on_done,
       on_error = function(e)
-        if e:find("401", 1, true) then
-          cache = nil
-        end
+        if e:find("401", 1, true) then cache = nil end
         cb.on_error(e)
       end,
-    })
+    }, opts.timeout_ms)
   end)
 
   return {
@@ -109,9 +117,7 @@ return function(req, opts, cb)
       if stream then
         stream.cancel()
       elseif job then
-        pcall(function()
-          job:kill("sigterm")
-        end)
+        pcall(function() job:kill("sigterm") end)
       end
     end,
   }
