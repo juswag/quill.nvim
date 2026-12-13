@@ -1,16 +1,15 @@
 local M = {}
 
-function M.parse_port(value)
-  local n = tonumber(value)
-  if n == nil then
+function M.port(raw)
+  local n = tonumber(raw)
+  if not n then
     return nil
   end
   return n
 end
 
-function M.format_user(user)
-  local name = user.first .. " " .. user.last
-  return name .. " <" .. user.email .. ">"
+function M.address(host, port)
+  return host .. ":" .. port
 end
 
 return M
