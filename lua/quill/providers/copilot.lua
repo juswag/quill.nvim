@@ -101,7 +101,7 @@ return function(req, opts, cb)
     local url, headers, body =
       openai.request(req, { base_url = base, model = opts.model, temperature = opts.temperature }, entry.token)
     vim.list_extend(headers, editor_headers())
-    stream = http.stream(url, headers, body, openai.extract, {
+    stream = http.stream(url, headers, body, openai, {
       on_chunk = cb.on_chunk,
       on_done = cb.on_done,
       on_error = function(e)

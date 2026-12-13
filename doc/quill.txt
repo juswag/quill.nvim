@@ -107,8 +107,8 @@ require("quill").setup({opts})
                                                                  *:QuillRetry*
 :QuillRetry
     Retry a failed request with the same provider. An initial request can
-    only be retried if the buffer revision still matches. Otherwise select
-    the new target and press <Up> in the prompt to recall your instruction.
+    only be retried if the buffer is unchanged and setup() has not run
+    again. Otherwise select the code and press <Up> to recall the prompt.
     A failed revision leaves the earlier proposal available for review.
     Retry a failed refinement while its hunk is still pending.
 

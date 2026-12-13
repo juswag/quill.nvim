@@ -28,6 +28,7 @@ local defaults = {
 }
 local M = { config = vim.deepcopy(defaults) }
 local sessions, recent, mappings = {}, {}, {}
+local setup_version = 0
 
 local function warn(message) vim.notify("quill: " .. message, vim.log.levels.WARN) end
 
@@ -75,6 +76,7 @@ function M.start(line1, line2, opts)
   end
   local mem = memory(buf)
   mem.failed = nil
+  local version = setup_version
   local s = Session.new({
     bufnr = buf,
     win = api.nvim_get_current_win(),
@@ -96,6 +98,7 @@ function M.start(line1, line2, opts)
           first = session.range[1] + 1,
           last = session.range[2] + 1,
           tick = session.failed.tick,
+          version = version,
           opts = {
             start_col = target.start_col,
             end_col = target.end_col,
@@ -181,6 +184,10 @@ function M.retry()
   end
   local attempt = memory(api.nvim_get_current_buf()).failed
   if not attempt then return warn("no failed request to retry") end
+  -- Re-running setup can point the same provider name at a different server.
+  if attempt.version ~= setup_version then
+    return warn("configuration changed. Select the code again and press Up to recall your instruction.")
+  end
   if attempt.tick ~= api.nvim_buf_get_changedtick(0) then
     return warn("source changed. Select the code again and press Up to recall your instruction.")
   end
@@ -230,6 +237,7 @@ end
 
 function M.setup(user)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), user or {})
+  setup_version = setup_version + 1
   require("quill.render").define_highlights()
   for mode, fn in pairs({ x = M.visual, n = M.edit }) do
     local previous = mappings[mode]

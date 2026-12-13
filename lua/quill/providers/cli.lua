@@ -30,8 +30,7 @@ local clis = {
       if event.type == "item.completed" and item and item.type == "agent_message" then
         state.answer = item.text
       elseif event.type == "turn.completed" then
-        state.complete = true
-        return state.answer
+        return state.answer, true
       elseif event.type == "turn.failed" then
         error(event.error and event.error.message or "turn failed", 0)
       elseif event.type == "error" then
@@ -83,7 +82,7 @@ local clis = {
           error(event.result or event.subtype or "claude failed", 0)
         end
         stream.check_stop(event.stop_reason)
-        state.complete = true
+        return nil, true
       end
     end,
   },
@@ -126,9 +125,9 @@ function M.new(name)
       if state.closed or line == "" then return end
       local ok, event = pcall(vim.json.decode, line)
       if not ok or type(event) ~= "table" then return state.finish(name .. ": invalid JSON event") end
-      local ok2, text = pcall(cli.parse, event, state)
+      local ok2, text, done = pcall(cli.parse, event, state)
       if not ok2 then return state.finish(explain(cli, name, tostring(text))) end
-      state.emit(text)
+      state.emit(text, done)
     end)
 
     local ok, spawned = pcall(

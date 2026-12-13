@@ -4,6 +4,7 @@ local M = { line_decoder = stream.line_decoder }
 
 local formats = {
   openai = {
+    terminator = "[DONE]",
     defaults = { base_url = "https://api.openai.com/v1", model = "gpt-4o-mini", api_key_env = "OPENAI_API_KEY" },
     request = function(req, opts, key)
       local messages = { { role = "system", content = req.system } }
@@ -16,7 +17,12 @@ local formats = {
       local choice = event.choices and event.choices[1]
       if choice then
         stream.check_stop(choice.finish_reason)
-        local delta = type(choice.delta) == "table" and choice.delta or {}
+        local delta = choice.delta
+        if delta == nil or delta == vim.NIL then
+          if choice.finish_reason == "stop" then return nil, true end
+          error("missing delta in provider response", 0)
+        end
+        if type(delta) ~= "table" then error("invalid delta in provider response", 0) end
         if delta.refusal and delta.refusal ~= vim.NIL then error("provider declined the edit", 0) end
         return delta.content, choice.finish_reason == "stop"
       end
@@ -43,7 +49,14 @@ local formats = {
         }
     end,
     extract = function(event)
-      if event.type == "content_block_delta" and event.delta then return event.delta.text end
+      if event.type == "content_block_delta" then
+        local delta = event.delta
+        if type(delta) ~= "table" then error("invalid delta in provider response", 0) end
+        if delta.type == "text_delta" and type(delta.text) ~= "string" then
+          error("invalid text in provider response", 0)
+        end
+        return delta.text
+      end
       if event.type == "message_delta" and event.delta then stream.check_stop(event.delta.stop_reason) end
       return nil, event.type == "message_stop"
     end,
@@ -96,23 +109,19 @@ function M.curl(req, on_exit)
 end
 
 --- POST JSON, then require a complete, nonempty response before offering an edit.
-function M.stream(url, headers, body, extract, cb, timeout_ms)
+function M.stream(url, headers, body, format, cb, timeout_ms)
   local state = stream.new(cb)
   local decode = M.sse_decoder(function(data)
     if state.closed then return end
-    if data == "[DONE]" then
-      state.complete = true
-      return
-    end
+    if data == format.terminator then return state.emit(nil, true) end
     local ok, event = pcall(vim.json.decode, data)
     if not ok or type(event) ~= "table" then return state.finish("invalid response from provider") end
     if event.type == "error" or (event.error and event.error ~= vim.NIL) then
       return state.finish("provider reported an error while streaming")
     end
-    local ok2, text, done = pcall(extract, event)
+    local ok2, text, done = pcall(format.extract, event)
     if not ok2 then return state.finish(tostring(text)) end
-    state.complete = state.complete or done
-    state.emit(text)
+    state.emit(text, done)
   end)
 
   state.job = M.curl({
@@ -164,7 +173,7 @@ function M.new(format_name)
     opts = vim.tbl_extend("force", format.defaults, opts or {})
     opts.base_url = opts.base_url:gsub("/+$", "")
     local url, headers, body = format.request(req, opts, key)
-    return M.stream(url, headers, body, format.extract, cb, opts.timeout_ms)
+    return M.stream(url, headers, body, format, cb, opts.timeout_ms)
   end
 end
 

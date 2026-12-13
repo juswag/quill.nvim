@@ -52,11 +52,15 @@ function M.new(cb)
     end
   end
 
-  function s.emit(text)
-    if text == nil or text == vim.NIL or text == "" then return end
-    if type(text) ~= "string" then return s.finish("invalid text in provider response") end
-    s.has_text = s.has_text or text:find("%S") ~= nil
-    cb.on_chunk(text)
+  function s.emit(text, done)
+    -- A final event can carry text. Later events may report usage, never more code.
+    if text ~= nil and text ~= vim.NIL and text ~= "" then
+      if s.complete then return s.finish("provider sent text after completion") end
+      if type(text) ~= "string" then return s.finish("invalid text in provider response") end
+      s.has_text = s.has_text or text:find("%S") ~= nil
+      cb.on_chunk(text)
+    end
+    if done then s.complete = true end
   end
 
   function s.reader(decode)
