@@ -1,4 +1,4 @@
-*quill.txt*  Inline AI edits for Neovim, reviewed hunk by hunk
+*quill.txt*  Inline edits for Neovim                                *quill*
 
 Author:  Justin Wang
 License: MIT
@@ -9,171 +9,347 @@ CONTENTS                                                      *quill-contents*
   1. Introduction ............................ |quill-introduction|
   2. Setup ................................... |quill-setup|
   3. Commands ................................ |quill-commands|
-  4. Review keys ............................. |quill-keys|
-  5. Providers ............................... |quill-providers|
-  6. Highlights .............................. |quill-highlights|
+  4. Prompt and actions ...................... |quill-prompt|
+  5. Review keys ............................. |quill-keys|
+  6. Providers ............................... |quill-providers|
+  7. Context ................................. |quill-context|
+  8. Lua API ................................. |quill-api|
+  9. Highlights .............................. |quill-highlights|
 
 ==============================================================================
 1. INTRODUCTION                                           *quill-introduction*
 
-Select lines, describe a change, and quill streams the model's rewrite as a
-preview drawn with extmarks over your code. The buffer is not modified while
-you review. Accepted hunks are written in one change, so one |u| undoes them.
+Quill requires Neovim 0.10 or newer. It shows an instruction field beside the
+target, then draws the proposed changes over your code with extmarks. Each
+group of adjacent changes is a hunk. Review each hunk with |quill-keys|.
 
-Requires Neovim 0.10 or newer and `curl` on $PATH. The `codex` and
-`claude_code` providers need their CLI on $PATH instead.
+Try selecting a word with viw and pressing <leader>k. Type a change, then
+press <CR>. Press a to keep the change or r to skip it. Once you finish
+reviewing, one |u| restores the original. Quill never writes the file to disk.
 
 ==============================================================================
 2. SETUP                                                         *quill-setup*
 
-                                                              *quill.setup()*
+                                                               *quill.setup()*
 require("quill").setup({opts})
-    Merges {opts} into the defaults and creates the visual-mode mapping.
-    Defaults: >lua
+    Merge {opts} into fresh defaults and install available launch mappings.
+    Call this once in your config. The default settings are >lua
     {
       provider = "openai",
       providers = {
-        openai = { base_url = "https://api.openai.com/v1",
-                   model = "gpt-4o-mini", api_key_env = "OPENAI_API_KEY" },
-        anthropic = { base_url = "https://api.anthropic.com/v1",
-                      model = "claude-sonnet-4-5",
-                      api_key_env = "ANTHROPIC_API_KEY" },
-        codex = {},
-        claude_code = {},
-        copilot = { model = "gpt-5-mini" },
-        mock = {},
+        openai = {}, anthropic = {}, codex = {},
+        claude_code = {}, copilot = {}, mock = {},
       },
       context_lines = 20,
+      max_output_bytes = 1024 * 1024,
       mapping = "<leader>k",
       keys = {
         accept = "a", reject = "r", accept_all = "A", reject_all = "R",
-        next = "]h", prev = "[h", followup = "f", cancel = { "q", "<Esc>" },
+        next = "]h", prev = "[h", followup = "f", refine = "F",
+        undo = "u", preview = "p", help = "?", cancel = { "q", "<Esc>" },
       },
     }
 <
-    `provider`       Name of the entry in `providers` to use.
-    `context_lines`  Lines above and below the selection sent as context.
-    `mapping`        Visual-mode mapping that starts an edit, or false.
-    `keys`           Buffer-local keys active during a session.
+    See |quill-providers| for provider defaults and |quill-prompt| for actions.
+    The `mapping` works in Normal and Visual mode. Quill skips an occupied
+    mapping. Set it to false to use commands or your own mappings instead.
+
+    In Normal mode, <leader>k edits the current line. On a blank line it
+    inserts code with the surrounding indentation. During review it opens
+    a revision prompt. In Visual mode it edits the selected characters (v)
+    or lines (V). Block selections and virtual spaces are unsupported.
+
+    Change a review key with a string, a list of strings, or false to disable
+    it. Use distinct keys. For example >lua
+    require("quill").setup({
+      provider = "codex",
+      keys = { accept = "y", reject = "n", cancel = { "q", "<Esc>" } },
+    })
+<
+    Run :checkhealth quill to check mappings, executable paths and API key
+    configuration locally. The health check makes no model request.
 
 ==============================================================================
 3. COMMANDS                                                   *quill-commands*
 
                                                                       *:Quill*
 :[range]Quill [instruction]
-    Start an edit on [range]. Without [instruction] a prompt opens.
+    Edit the current line or [range]. With no instruction, open the prompt.
+    A command range always selects whole lines. Use the Visual mapping to
+    edit just part of a line. Examples >
+    :Quill use an early return
+    :4,12Quill /simplify keep the public API
+    :'<,'>Quill
+<
+                                                              *:QuillGenerate*
+:QuillGenerate [instruction]
+    Insert before the cursor. On a blank line replace the whitespace. With
+    no instruction, open an insertion prompt.
 
-    The prompt buffer has 'filetype' `quill_prompt`, and completion is turned
-    off in it for blink.cmp, nvim-cmp, mini.completion, and built-in
-    completion, so <CR> always submits. Match the filetype to exclude it from
-    another completion plugin.
+                                                                   *:QuillFix*
+:[range]QuillFix
+    Request a fix for diagnostics on the cursor line, including multiline
+    diagnostics. With a range, request a fix even without diagnostics.
+
+                                                               *:QuillSuggest*
+:[range]QuillSuggest
+    Request one local improvement. Without a range, target the contiguous
+    nonblank lines around the cursor, up to 40 lines in each direction.
+    Quill does not send background requests while you type.
+
+                                                                *:QuillRepeat*
+:[range]QuillRepeat
+    Reuse the last successful initial instruction in this buffer with the
+    active provider. Target the current line or the given range. An insertion
+    repeats at the cursor unless you specify a line range. Revisions and
+    refinements leave this instruction intact.
+
+                                                                 *:QuillRetry*
+:QuillRetry
+    Retry a failed request with the same provider. An initial request can
+    only be retried if the buffer revision still matches. Otherwise select
+    the new target and press <Up> in the prompt to recall your instruction.
+    A failed revision leaves the earlier proposal available for review.
+    Retry a failed refinement while its hunk is still pending.
+
+                                                              *:QuillProvider*
+:QuillProvider [name]
+    Show the active provider or switch to [name] for future edits in this
+    Neovim instance. Use <Tab> to complete configured names. Active sessions
+    keep their provider through follow-ups.
 
                                                                 *:QuillCancel*
 :QuillCancel
-    Cancel the session in the current buffer and stop its request.
+    Stop the request and discard the session, including unapplied choices.
 
 ==============================================================================
-4. REVIEW KEYS                                                    *quill-keys*
+4. PROMPT AND ACTIONS                                          *quill-prompt*
 
-While a session is open these normal-mode keys are mapped in the buffer:
+  <CR>             Submit a nonempty instruction or run the selected action.
+  <C-j>            Insert a newline. <S-CR> also works in some terminals.
+  <Esc>  <C-c>     Dismiss the prompt and return to any previous review.
+  /                At the start of an instruction, show available actions.
+  <Tab>  <S-Tab>   Cycle through matching actions in either direction.
+  <Up>  <Down>     Recall previous prompts or navigate the visible action list.
+  <C-p>  <C-n>     Same as <Up> and <Down>.
 
-  a        Accept the current hunk and move to the next pending one.
-  r        Reject the current hunk and move to the next pending one.
-  A        Accept every remaining hunk.
-  R        Reject every remaining hunk.
-  ]h  [h   Next or previous pending hunk.
-  f        Open a follow-up prompt. The request includes the previous
-           instruction and proposal. The range stays the same.
-  q  <Esc> Cancel the session.
+Quill remembers up to 20 distinct prompts in memory per buffer. Wiping the
+buffer clears this history. The prompt filetype is `quill_prompt`. Quill
+disables built-in completion, blink.cmp, nvim-cmp and mini.completion in
+the prompt so that <CR> submits the edit.
 
-When no pending hunks remain, the accepted hunks are written and the session
-closes. The mappings are removed when the session ends.
+Built-in actions include /doc, /fix, /simplify, /suggest and /types. Type
+the action name followed by a space to add instructions. For example, type
+`/doc keep it to one line`. Define or override actions with `prompts` >lua
+    require("quill").setup({
+      prompts = {
+        guard = "Return early on invalid input. Preserve existing errors.",
+        doc = "Use a concise docstring and include the return value.",
+        types = false,
+      },
+    })
+<
+Use letters, numbers, underscores and hyphens for names. A value of false
+hides the action. The separate |:QuillFix| and |:QuillSuggest| commands still
+work with their default instructions when their actions are hidden.
 
 ==============================================================================
-5. PROVIDERS                                                 *quill-providers*
+5. REVIEW KEYS                                                    *quill-keys*
 
-`openai`       Chat Completions with `stream = true`. Works with any
-               OpenAI-compatible server through `base_url`.
-`anthropic`    Messages API with `stream = true`.
-`codex`        ChatGPT plan through the Codex CLI. No API key.
-`claude_code`  Claude plan through Claude Code. No API key.
-`copilot`      GitHub Copilot plan through an existing Copilot sign-in.
-`mock`         Offline. Streams `response` (a string or a function of the
-               request) in chunks. Used by the tests and the demo.
+These mappings are temporary and local to the source buffer.
 
-Each entry accepts `base_url`, `model`, `api_key_env`, and `api_key`. An
-entry with `format = "openai"` or `format = "anthropic"` reuses that wire
-format under its own name: >lua
-    providers = {
-      ollama = { format = "openai", base_url = "http://localhost:11434/v1",
-                 model = "qwen2.5-coder", api_key = "ollama" },
-    }
+  a        Keep this hunk and move to the next pending one.
+  r        Skip this hunk and move to the next pending one.
+  A        Keep all remaining hunks.
+  R        Skip all remaining hunks. Earlier choices still apply.
+  ]h  [h   Move to the next or previous pending hunk, wrapping at the ends.
+  u        Reopen the most recent decision during review.
+  F        Refine just the current proposal hunk. Other choices stay intact.
+  f        Revise the whole proposal with its earlier turns as context.
+           Only identical changes at the same location keep their decisions.
+  p        Preview the result of keeping the remaining hunks. Scroll using
+           normal motions. Press p, q or <Esc> to return to review.
+  ?        Show or hide the review keys.
+  q <Esc>  Dismiss help, stop the current request or discard the review.
+           Stopping a revision restores the earlier review. Use
+           |:QuillCancel| to discard the entire session in one step.
+
+Finishing the last pending decision applies all kept hunks together. After
+that, u performs a regular undo. If a revision leaves no pending changes,
+press A to apply any kept hunks, f to revise or q to discard. Rejecting
+every hunk leaves the source and undo history untouched.
+
+The source must be an editable file buffer. If the original target lines
+change or the source window closes, Quill stops. Changes above the target
+move the anchor with the original text. For long edits, p lets you scroll
+through the entire result independently of any virtual lines.
+
+==============================================================================
+6. PROVIDERS                                                 *quill-providers*
+
+Set `provider` to the desired entry in `providers`. Only that provider receives
+the edit request. Use |:QuillProvider| to switch at runtime.
+
+HTTP providers ~
+
+HTTP providers require curl on your PATH. Each request times out after
+120000 ms by default. Set `timeout_ms` in the provider entry to change it.
+Quill passes HTTP headers and the request body to curl over standard input.
+
+  openai      Chat Completions. Defaults to https://api.openai.com/v1 with
+              the model gpt-4o-mini and API key from OPENAI_API_KEY.
+  anthropic   Messages. Defaults to https://api.anthropic.com/v1 with
+              claude-sonnet-4-5, ANTHROPIC_API_KEY and max_tokens = 4096.
+
+Set `base_url`, `model` and `api_key_env` for a compatible server. The URL
+should include its API version. Quill appends /chat/completions or /messages.
+An explicit `api_key` overrides the environment lookup. For example >lua
+    require("quill").setup({
+      provider = "local_model",
+      providers = {
+        local_model = {
+          format = "openai",
+          base_url = "http://localhost:11434/v1",
+          model = "qwen2.5-coder",
+          api_key = false, -- keyless local server
+        },
+      },
+    })
 <
-                                                         *quill-subscriptions*
-Subscription providers ~
+Set `format` to "openai" or "anthropic" for a named compatible endpoint.
+If you change the base URL, set the endpoint's own `api_key_env` or `api_key`.
+Use `api_key = false` for a custom server without authentication. Quill never
+automatically forwards the default provider's key to a custom endpoint.
 
-`codex` and `claude_code` run the CLI once per request. The prompt goes on
-stdin and quill reads the CLI's JSON event stream. Setup: >sh
-    npm i -g @openai/codex && codex login
-    npm i -g @anthropic-ai/claude-code   # then run `claude` and `/login`
-<
-Options for both:
-    `cmd`         Executable. Defaults to `codex` or `claude` on $PATH.
-    `args`        Replaces the default flags below.
-    `model`       Passed as `-m` (codex) or `--model` (claude). Unset uses
-                  the CLI's default.
-    `timeout_ms`  Kill the CLI after this long. Default 120000.
-    `cwd`         Working directory. Default |stdpath()| "cache".
+Subscription providers ~                                  *quill-subscriptions*
 
-Default `args` for `codex`, followed by `-` so the prompt is read from
-stdin: >
+  codex         Sign in using `codex login`.
+  claude_code   Start `claude` and use its /login command.
+  copilot       Sign in once with :Copilot setup in copilot.vim or
+                :Copilot auth in copilot.lua. Requires curl.
+
+Codex and Claude Code run once per request. Quill passes the prompt through
+standard input and reads JSON events. Codex returns text at the end of a
+turn. Claude Code can stream partial text. CLI options include
+
+    `cmd`         Executable on PATH or a full path. Defaults to codex or
+                  claude respectively.
+    `model`       Override the CLI default with -m or --model.
+    `timeout_ms`  Timeout in milliseconds. Default 120000.
+    `cwd`         Working directory. Defaults to |stdpath()| "cache".
+    `args`        Replace the default arguments below. Changes here can
+                  remove tool restrictions or break event parsing.
+
+Codex defaults, followed by a final dash to read standard input >
     exec --json --sandbox read-only --skip-git-repo-check --ephemeral
     --color never
 <
-Default `args` for `claude_code`, followed by `--system-prompt`: >
+Claude Code defaults, followed by --system-prompt and the edit instructions >
     -p --output-format stream-json --verbose --include-partial-messages
     --tools "" --strict-mcp-config --no-session-persistence
 <
-Claude Code streams text as it arrives. Codex reports its answer whole when
-the turn ends, so the preview appears at once.
+Copilot reads apps.json or hosts.json from the github-copilot directory
+under $XDG_CONFIG_HOME or ~/.config. It exchanges the saved OAuth token for
+a temporary API token and caches it until one minute before expiry. The
+exchange is an internal GitHub API and can change. Options include `model`
+(default gpt-5-mini), `config_dir`, `token_url`, `base_url` (fallback when
+the token response omits the endpoint), and `timeout_ms` per HTTP request.
 
-`copilot` reads the OAuth token that copilot.vim or copilot.lua saved in
-`$XDG_CONFIG_HOME/github-copilot/apps.json` or `hosts.json` (default
-`~/.config`), exchanges it at `token_url` for a short-lived API token, caches
-that until a minute before it expires, and streams Chat Completions from the
-endpoint the exchange returns. Sign in once with `:Copilot setup`
-(copilot.vim) or `:Copilot auth` (copilot.lua). Options: `model` (default
-"gpt-5-mini"), `config_dir`, `token_url`, `base_url` (used when the exchange
-returns no endpoint).
+Offline provider ~
 
-The Copilot token exchange is GitHub's internal, undocumented API. It is not
-a public interface and may change or stop working without notice.
+Set `provider = "mock"` for an offline response. The `mock` entry accepts a
+`response` string or a function of the request returning a string. Set
+`chunk_size` and `interval_ms` to control playback. For example >lua
+    require("quill").setup({
+      provider = "mock",
+      providers = { mock = { response = function(request)
+        return table.concat(request.selection, "\n"):upper()
+      end } },
+    })
+<
+==============================================================================
+7. CONTEXT                                                     *quill-context*
+
+Each request contains your instruction and selected text, the filename and
+filetype, nearby lines, relevant diagnostics and the enclosing Tree-sitter
+node type and range when available. For partial lines, the text before and
+after the selection also provides context. Set `context_lines` to the number
+of surrounding lines per side, or 0 to omit those lines.
+
+A whole revision includes previous instructions and proposals. Refining a
+single hunk sends that hunk and its local context. Review sensitive text
+before you send it. Providers and CLI tools can have their own retention
+policies. Neovim can retain Ex commands in its command history.
+
+Quill stops on empty, incomplete or oversized responses. `max_output_bytes`
+limits the replacement text to 1 MiB by default. An intentional deletion
+uses a dedicated response marker and still requires review.
 
 ==============================================================================
-6. HIGHLIGHTS                                               *quill-highlights*
+8. LUA API                                                         *quill-api*
 
-Diff colors are mixed from the colorscheme's |hl-DiagnosticError| and
-|hl-DiagnosticOk| colors over |hl-Normal| and recomputed on |ColorScheme|.
-All groups are defined with `default = true`, so a colorscheme or your config
-can override them. Without 'termguicolors' the diff groups link to
-|hl-DiffDelete|, |hl-DiffAdd|, and |hl-DiffText|.
+Use these functions from the source buffer. Line numbers are 1-based and
+inclusive. Omit the instruction to open a prompt. For example >lua
+    local quill = require("quill")
+    quill.start(3, 9, { instruction = "/simplify" })
+    -- In another edit, replace the first four bytes on line 5.
+    quill.start(5, 5, { start_col = 0, end_col = 4 })
+<
+A new edit replaces an active session in the same source buffer. Calls
+return immediately. Use the review mappings or functions to decide later.
 
-  QuillDelete         Removed lines of the current hunk.
-  QuillDeleteText     Changed words inside a removed line.
-  QuillDeleteDim      Removed lines of other hunks.
-  QuillDeleteAccepted Removed lines of an accepted hunk.
-  QuillAdd            Added lines of the current or an accepted hunk.
-  QuillAddText        Changed words inside an added line.
-  QuillAddDim         Added lines of other hunks.
-  QuillFlash          Brief highlight after accepting or applying.
-  QuillPending        Lines the model has not reached yet while streaming.
-  QuillSignDelete  QuillSignAdd  QuillSignDim  QuillSignAccepted
-                      Sign column marks.
-  QuillKey  QuillKeyLabel  QuillInlineKey  QuillInlineLabel  QuillCounter
-                      Key chips in the status float and on the current hunk.
-  QuillStatus  QuillMuted  QuillSpinner  QuillDone  QuillPlus  QuillMinus
-                      Status float text.
-  QuillFloat  QuillBorder  QuillTitle  QuillPlaceholder  QuillPromptIcon
-  QuillGutter         Floats, the prompt, and the virtual-line gutter.
+                                                               *quill.start()*
+quill.start({first}, {last}, {opts})
+    Edit a line range in the current buffer. Optional fields in {opts}
+    include `instruction`, `provider`, `start_col` and `end_col`. Columns
+    are zero-based byte offsets on the first and last line. Supply both.
+    The end offset is exclusive. Offsets must be UTF-8 boundaries.
+
+quill.edit()       Edit the current line, generate on a blank line, or revise.
+quill.visual()     Use the active Visual selection. Bind directly in mode "x".
+quill.generate([instruction])
+    Insert at the cursor or replace whitespace on an empty line.
+quill.fix([first, last])
+quill.suggest([first, last])
+quill.repeat_edit([first, last])
+    Same ranges and behavior as |:QuillFix|, |:QuillSuggest|, |:QuillRepeat|.
+quill.retry()      Retry the most recent failed request.
+quill.provider([name])
+    Return the current provider or switch future edits to {name}.
+
+quill.followup([instruction])   Revise the whole proposal.
+quill.refine([instruction])     Refine the current hunk.
+quill.accept([all])             Keep the current hunk or all remaining if true.
+quill.reject([all])             Skip the current hunk or all remaining if true.
+quill.next_hunk()               Focus the next pending hunk.
+quill.prev_hunk()               Focus the previous pending hunk.
+quill.undo_decision()           Reopen the last decision.
+quill.cancel()                  Discard the active session.
+quill.get_session([buf])        Return the active session or nil. Treat the
+                                returned table as read-only. Its `phase` is
+                                prompting, streaming or reviewing.
+
+==============================================================================
+9. HIGHLIGHTS                                               *quill-highlights*
+
+Quill blends |hl-DiagnosticError| and |hl-DiagnosticOk| with |hl-Normal| and
+recomputes the palette on |ColorScheme|. Override a group with |:highlight|.
+With 'termguicolors' off the main diffs use |hl-DiffDelete|, |hl-DiffAdd|
+and |hl-DiffText|.
+
+  QuillSelect                              Target while writing a prompt
+  QuillDelete  QuillDeleteText             Old line and changed words
+  QuillDeleteDim  QuillDeleteAccepted       Other and accepted old lines
+  QuillAdd  QuillAddText  QuillAddDim      New lines and changed words
+  QuillFlash  QuillPending                 Applied changes and pending text
+  QuillSignDelete  QuillSignAdd
+  QuillSignDim  QuillSignAccepted           Gutter marks
+  QuillKey  QuillKeyLabel  QuillCounter
+  QuillInlineKey  QuillInlineLabel          Review keys and position
+  QuillStatus  QuillMuted  QuillSpinner
+  QuillDone  QuillPlus  QuillMinus          Request and review status
+  QuillFloat  QuillBorder  QuillTitle
+  QuillRail  QuillPlaceholder  QuillGutter  Prompt, preview and gutter
+  QuillMenuActive  QuillMenuKey             Selected action
 
  vim:tw=78:ts=8:ft=help:norl:
