@@ -3,14 +3,10 @@
 <p align="center">Inline AI edits for Neovim.</p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.png">
-    <img src="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.gif" width="800" alt="Quill adds two checks for division by zero. Keep the first, refine the second to reject negative counts, then undo both.">
-  </picture>
+  <img src="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.gif" width="800" alt="Quill adds two checks for division by zero. Keep the first, refine the second to reject negative counts, then undo both.">
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.mp4">MP4 (15s)</a> &nbsp;·&nbsp;
   <a href="demo/README.md">Try offline</a> &nbsp;·&nbsp;
   <a href="doc/quill.txt">Reference</a>
 </p>

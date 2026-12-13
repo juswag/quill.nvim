@@ -8,7 +8,13 @@ QUILL_PROVIDER=mock \
   -i NONE demo/rates.lua
 ```
 
-## Follow the video
+## Follow the demo
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.gif" width="800" alt="Keep the first division check, refine the second to reject negative counts, then undo both fixes in Neovim.">
+</p>
+
+This 15-second loop uses real Codex responses. Typing is condensed and the two waits play at 10× speed.
 
 1. Type `3GV9G` to select both functions. Press <kbd>Space</kbd> then <kbd>k</kbd>.
 2. Type `Return nil before dividing by zero in both functions` and press <kbd>Enter</kbd>.
@@ -16,8 +22,6 @@ QUILL_PROVIDER=mock \
 4. Press <kbd>F</kbd>, type `Reject negative counts too`, and press <kbd>Enter</kbd>.
 5. Check that `whole == 0` stays in place while `count == 0` becomes `count <= 0`.
 6. Press <kbd>A</kbd> to apply both fixes, then <kbd>u</kbd> to undo them together.
-
-The [15-second video](https://raw.githubusercontent.com/juswag/quill.nvim/469e55735640b7254db873a55d04d41cc91272a9/proof/inline/quill-inline.mp4) uses a real Codex response. Typing is condensed and the two waits play at 10× speed.
 
 For a live request with your own Codex sign-in, run `:QuillProvider codex` before step 1. The response can differ.
 
